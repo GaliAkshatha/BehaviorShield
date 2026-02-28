@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>BehaviorShield — Threat Intelligence</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Syne:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:       #04070f;
+    --bg2:      #080d1a;
+    --bg3:      #0b1225;
+    --border:   #1a2540;
+    --border2:  #243050;
+    --text:     #c8d8f0;
+    --muted:    #4a6080;
+    --accent:   #00e5ff;
+    --accent2:  #0066ff;
+    --low:      #00ff9d;
+    --med:      #ffb800;
+    --high:     #ff3b5c;
+    --mono:     'Share Tech Mono', monospace;
+    --sans:     'Syne', sans-serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    overflow-x: hidden;
+  }
+
+  /* ── Scanline overlay ── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,229,255,0.015) 2px,
+      rgba(0,229,255,0.015) 4px
+    );
+    pointer-events: none;
+    z-index: 1000;
+  }
+
+  /* ── Grid noise ── */
+  body::after {
+    content: '';
+    position: fixed; inset: 0;
+    background-image:
+      radial-gradient(circle at 20% 50%, rgba(0,102,255,0.06) 0%, transparent 50%),
+      radial-gradient(circle at 80% 20%, rgba(0,229,255,0.04) 0%, transparent 40%);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* ── Layout ── */
+  .shell {
+    position: relative;
+    z-index: 1;
+    min-height: 100vh;
+    display: grid;
+    grid-template-rows: 56px 1fr;
+    grid-template-columns: 220px 1fr;
+    grid-template-areas:
+      "topbar topbar"
+      "sidebar main";
+  }
+
+  /* ── Topbar ── */
+  .topbar {
+    grid-area: topbar;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 28px;
+    background: rgba(4,7,15,0.95);
+    border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(12px);
+    position: sticky; top: 0; z-index: 50;
+  }
+  .logo {
+    display: flex; align-items: center; gap: 10px;
+    font-family: var(--sans); font-weight: 800; font-size: 16px;
+    letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--accent);
+  }
+  .logo-icon {
+    width: 28px; height: 28px;
+    position: relative;
+  }
+  .logo-icon svg { width: 100%; height: 100%; }
+  .topbar-right {
+    display: flex; align-items: center; gap: 24px;
+  }
+  .conn-badge {
+    font-family: var(--mono); font-size: 11px;
+    display: flex; align-items: center; gap: 6px;
+    color: var(--muted);
+  }
+  .conn-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--muted);
+    transition: background 0.3s;
+  }
+  .conn-dot.live { background: var(--low); box-shadow: 0 0 8px var(--low); animation: pulse-dot 2s infinite; }
+  .conn-dot.error { background: var(--high); box-shadow: 0 0 8px var(--high); }
+  @keyframes pulse-dot { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+  .topbar-clock {
+    font-family: var(--mono); font-size: 12px; color: var(--muted);
+  }
+
+  /* ── Sidebar ── */
+  .sidebar {
+    grid-area: sidebar;
+    background: var(--bg2);
+    border-right: 1px solid var(--border);
+    padding: 20px 0;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .nav-label {
+    font-family: var(--mono); font-size: 9px; letter-spacing: 0.15em;
+    color: var(--muted); padding: 14px 20px 6px;
+    text-transform: uppercase;
+  }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 20px; font-size: 13px; font-weight: 700;
+    cursor: pointer; color: var(--muted);
+    transition: all 0.2s; border-left: 2px solid transparent;
+    letter-spacing: 0.05em;
+  }
+  .nav-item:hover { color: var(--text); background: rgba(0,229,255,0.04); }
+  .nav-item.active { color: var(--accent); border-left-color: var(--accent); background: rgba(0,229,255,0.06); }
+  .nav-item svg { width: 14px; height: 14px; flex-shrink: 0; }
+
+  .sidebar-footer {
+    margin-top: auto; padding: 16px 20px;
+    border-top: 1px solid var(--border);
+    font-family: var(--mono); font-size: 10px; color: var(--muted);
+    line-height: 1.8;
+  }
+  .sidebar-stat { display: flex; justify-content: space-between; }
+  .sidebar-stat span:last-child { color: var(--text); }
+
+  /* ── Main ── */
+  .main {
+    grid-area: main;
+    padding: 24px 28px;
+    overflow-y: auto;
+    display: flex; flex-direction: column; gap: 20px;
+  }
+
+  /* ── Section header ── */
+  .section-hd {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 4px;
+  }
+  .section-title {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.18em;
+    text-transform: uppercase; color: var(--muted);
+  }
+  .section-live {
+    font-family: var(--mono); font-size: 10px; color: var(--low);
+    display: flex; align-items: center; gap: 5px;
+  }
+
+  /* ── Stat cards ── */
+  .stat-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+  }
+  .stat-card {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 18px 20px;
+    position: relative;
+    overflow: hidden;
+    transition: border-color 0.3s;
+  }
+  .stat-card::before {
+    content: '';
+    position: absolute; top: 0; left: 0; right: 0;
+    height: 2px;
+    background: var(--accent2);
+    opacity: 0.5;
+  }
+  .stat-card.spike { border-color: var(--high); animation: card-spike 0.4s; }
+  @keyframes card-spike { 0%,100%{} 50%{background:rgba(255,59,92,0.08)} }
+  .stat-label {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em;
+    color: var(--muted); margin-bottom: 10px;
+    text-transform: uppercase;
+  }
+  .stat-value {
+    font-family: var(--mono); font-size: 28px; font-weight: 400;
+    color: var(--accent); line-height: 1;
+    transition: color 0.3s;
+  }
+  .stat-value.warn { color: var(--med); }
+  .stat-value.danger { color: var(--high); }
+  .stat-bar {
+    margin-top: 12px; height: 3px;
+    background: var(--border2); border-radius: 2px; overflow: hidden;
+  }
+  .stat-fill {
+    height: 100%; border-radius: 2px;
+    background: var(--accent2);
+    transition: width 0.8s cubic-bezier(.4,0,.2,1), background 0.3s;
+  }
+  .stat-fill.warn { background: var(--med); }
+  .stat-fill.danger { background: var(--high); }
+
+  /* ── Risk gauge ── */
+  .risk-row {
+    display: grid;
+    grid-template-columns: 260px 1fr;
+    gap: 12px;
+  }
+  .risk-card {
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: 6px; padding: 24px 28px;
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 14px; position: relative;
+  }
+  .risk-label {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.18em;
+    color: var(--muted); text-transform: uppercase;
+  }
+  .gauge-wrap {
+    position: relative; width: 160px; height: 90px;
+  }
+  .gauge-wrap svg { width: 100%; height: auto; overflow: visible; }
+  .gauge-score {
+    position: absolute; bottom: -4px; left: 50%;
+    transform: translateX(-50%);
+    font-family: var(--mono); font-size: 36px; font-weight: 400;
+    color: var(--accent); line-height: 1;
+    transition: color 0.4s;
+  }
+  .gauge-score.warn { color: var(--med); }
+  .gauge-score.danger { color: var(--high); }
+  .risk-level-badge {
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.2em;
+    padding: 4px 14px; border-radius: 2px; text-transform: uppercase;
+    border: 1px solid var(--low); color: var(--low);
+    transition: all 0.3s;
+  }
+  .risk-level-badge.medium { border-color: var(--med); color: var(--med); }
+  .risk-level-badge.high { border-color: var(--high); color: var(--high); animation: badge-flash 1s infinite; }
+  @keyframes badge-flash { 0%,100%{opacity:1} 50%{opacity:0.5} }
+
+  /* ── Behavior card ── */
+  .behavior-card {
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: 6px; padding: 24px 28px;
+    display: flex; flex-direction: column; gap: 20px;
+  }
+  .behavior-line {
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .behavior-tag {
+    font-family: var(--mono); font-size: 13px;
+    color: var(--accent); letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .confidence-bar-wrap { flex: 1; margin: 0 20px; }
+  .confidence-label {
+    font-family: var(--mono); font-size: 10px; color: var(--muted);
+    margin-bottom: 5px;
+  }
+  .confidence-bar {
+    height: 5px; background: var(--border2); border-radius: 3px; overflow: hidden;
+  }
+  .confidence-fill {
+    height: 100%; border-radius: 3px;
+    background: linear-gradient(90deg, var(--accent2), var(--accent));
+    transition: width 0.8s cubic-bezier(.4,0,.2,1);
+  }
+  .model-chip {
+    font-family: var(--mono); font-size: 10px;
+    color: var(--muted); padding: 4px 10px;
+    border: 1px solid var(--border2); border-radius: 2px;
+    white-space: nowrap;
+  }
+  .raw-scores {
+    display: flex; gap: 24px;
+  }
+  .raw-score-item {
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .raw-score-label {
+    font-family: var(--mono); font-size: 9px; letter-spacing: 0.12em;
+    color: var(--muted); text-transform: uppercase;
+  }
+  .raw-score-val {
+    font-family: var(--mono); font-size: 18px; color: var(--text);
+  }
+
+  /* ── Chart area ── */
+  .chart-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .chart-card {
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: 6px; padding: 18px 20px;
+  }
+  .chart-card canvas { display: block; }
+
+  /* ── Temporal + Context ── */
+  .detail-row {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+  }
+  .detail-card {
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: 6px; padding: 18px 20px;
+  }
+  .detail-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    margin-top: 12px;
+  }
+  .detail-item {
+    background: var(--bg3); border: 1px solid var(--border);
+    border-radius: 4px; padding: 10px 12px;
+  }
+  .detail-key {
+    font-family: var(--mono); font-size: 9px; letter-spacing: 0.12em;
+    color: var(--muted); text-transform: uppercase; margin-bottom: 4px;
+  }
+  .detail-val {
+    font-family: var(--mono); font-size: 14px; color: var(--text);
+  }
+  .detail-val.accent { color: var(--accent); }
+  .detail-val.warn { color: var(--med); }
+  .detail-val.danger { color: var(--high); }
+
+  /* ── Event log ── */
+  .log-card {
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: 6px; padding: 18px 20px;
+  }
+  .log-body {
+    margin-top: 12px; height: 200px; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .log-body::-webkit-scrollbar { width: 4px; }
+  .log-body::-webkit-scrollbar-track { background: var(--bg3); }
+  .log-body::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+  .log-entry {
+    display: flex; gap: 12px; align-items: flex-start;
+    font-family: var(--mono); font-size: 11px; line-height: 1.4;
+    padding: 5px 8px; border-radius: 3px;
+    animation: log-in 0.3s ease;
+  }
+  @keyframes log-in { from{opacity:0;transform:translateX(-8px)} to{opacity:1;transform:none} }
+  .log-entry:hover { background: rgba(255,255,255,0.02); }
+  .log-time { color: var(--muted); white-space: nowrap; flex-shrink: 0; }
+  .log-msg { color: var(--text); }
+  .log-level { flex-shrink: 0; padding: 1px 6px; border-radius: 2px; font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; }
+  .log-level.info { background: rgba(0,229,255,0.1); color: var(--accent); }
+  .log-level.warn { background: rgba(255,184,0,0.1); color: var(--med); }
+  .log-level.alert { background: rgba(255,59,92,0.15); color: var(--high); }
+  .log-level.normal { background: rgba(0,255,157,0.1); color: var(--low); }
+
+  /* ── Status bar ── */
+  .statusbar {
+    position: sticky; bottom: 0; left: 0; right: 0;
+    background: rgba(4,7,15,0.97); border-top: 1px solid var(--border);
+    padding: 7px 28px;
+    display: flex; gap: 32px; align-items: center;
+    font-family: var(--mono); font-size: 10px; color: var(--muted);
+    backdrop-filter: blur(12px);
+  }
+  .status-item { display: flex; align-items: center; gap: 6px; }
+  .status-item strong { color: var(--text); }
+
+  /* ── Collecting state ── */
+  .collecting-overlay {
+    display: none;
+    position: absolute; inset: 0;
+    background: rgba(4,7,15,0.7);
+    backdrop-filter: blur(2px);
+    align-items: center; justify-content: center;
+    border-radius: 6px;
+    font-family: var(--mono); font-size: 11px; color: var(--muted);
+    z-index: 10;
+  }
+  .collecting-overlay.visible { display: flex; }
+
+  /* ── Buttons ── */
+  .btn {
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em;
+    text-transform: uppercase; cursor: pointer;
+    padding: 7px 16px; border-radius: 3px;
+    border: 1px solid var(--border2); background: transparent;
+    color: var(--muted); transition: all 0.2s;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); background: rgba(0,229,255,0.06); }
+  .btn.primary { border-color: var(--accent); color: var(--accent); }
+  .btn.primary:hover { background: rgba(0,229,255,0.1); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  /* ── Responsive ── */
+  @media (max-width: 1100px) {
+    .stat-grid { grid-template-columns: repeat(2,1fr); }
+    .risk-row { grid-template-columns: 1fr; }
+    .chart-row { grid-template-columns: 1fr; }
+    .detail-row { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 768px) {
+    .shell { grid-template-columns: 1fr; grid-template-areas: "topbar" "main"; }
+    .sidebar { display: none; }
+    .main { padding: 16px; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <!-- TOPBAR -->
+  <header class="topbar">
+    <div class="logo">
+      <div class="logo-icon">
+        <svg viewBox="0 0 28 28" fill="none">
+          <polygon points="14,2 26,8 26,20 14,26 2,20 2,8" stroke="#00e5ff" stroke-width="1.5" fill="rgba(0,229,255,0.06)"/>
+          <polygon points="14,6 22,10 22,18 14,22 6,18 6,10" stroke="#0066ff" stroke-width="1" fill="rgba(0,102,255,0.08)"/>
+          <circle cx="14" cy="14" r="3" fill="#00e5ff" opacity="0.9"/>
+          <line x1="14" y1="2" x2="14" y2="6" stroke="#00e5ff" stroke-width="1"/>
+          <line x1="14" y1="22" x2="14" y2="26" stroke="#00e5ff" stroke-width="1"/>
+          <line x1="2" y1="8" x2="6" y2="10" stroke="#00e5ff" stroke-width="1"/>
+          <line x1="22" y1="10" x2="26" y2="8" stroke="#00e5ff" stroke-width="1"/>
+          <line x1="2" y1="20" x2="6" y2="18" stroke="#00e5ff" stroke-width="1"/>
+          <line x1="22" y1="18" x2="26" y2="20" stroke="#00e5ff" stroke-width="1"/>
+        </svg>
+      </div>
+      BehaviorShield
+    </div>
+    <div class="topbar-right">
+      <div class="conn-badge">
+        <div class="conn-dot" id="connDot"></div>
+        <span id="connStatus">CONNECTING</span>
+      </div>
+      <div class="topbar-clock" id="clock">--:--:--</div>
+      <button class="btn primary" id="trainBtn" onclick="triggerTrain()">Train Model</button>
+    </div>
+  </header>
+
+  <!-- SIDEBAR -->
+  <nav class="sidebar">
+    <div class="nav-label">Navigation</div>
+    <div class="nav-item active">
+      <svg viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="1" width="6" height="6" rx="1"/><rect x="9" y="1" width="6" height="6" rx="1"/><rect x="1" y="9" width="6" height="6" rx="1"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
+      Dashboard
+    </div>
+    <div class="nav-item">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="2,12 5,8 8,10 11,4 14,6"/></svg>
+      Analytics
+    </div>
+    <div class="nav-item">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2"/><line x1="8" y1="2" x2="8" y2="4"/><line x1="8" y1="12" x2="8" y2="14"/><line x1="2" y1="8" x2="4" y2="8"/><line x1="12" y1="8" x2="14" y2="8"/></svg>
+      Alerts
+    </div>
+    <div class="nav-item">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="12" height="12" rx="1"/><line x1="5" y1="6" x2="11" y2="6"/><line x1="5" y1="9" x2="9" y2="9"/></svg>
+      Reports
+    </div>
+
+    <div class="nav-label">System</div>
+    <div class="nav-item">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41"/></svg>
+      Settings
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="sidebar-stat"><span>SAMPLES</span><span id="sampleCount">—</span></div>
+      <div class="sidebar-stat"><span>STATUS</span><span id="modelStatus">—</span></div>
+      <div class="sidebar-stat"><span>FRAMES</span><span id="frameCount">0</span></div>
+      <div class="sidebar-stat"><span>VERSION</span><span>1.0.0</span></div>
+    </div>
+  </nav>
+
+  <!-- MAIN -->
+  <main class="main">
+
+    <!-- ── Metric Cards ── -->
+    <div>
+      <div class="section-hd">
+        <span class="section-title">// system metrics</span>
+        <span class="section-live" id="livePulse">● LIVE</span>
+      </div>
+      <div class="stat-grid">
+        <div class="stat-card" id="cardCpu">
+          <div class="stat-label">CPU Usage</div>
+          <div class="stat-value" id="valCpu">—</div>
+          <div class="stat-bar"><div class="stat-fill" id="barCpu" style="width:0%"></div></div>
+        </div>
+        <div class="stat-card" id="cardMem">
+          <div class="stat-label">Memory</div>
+          <div class="stat-value" id="valMem">—</div>
+          <div class="stat-bar"><div class="stat-fill" id="barMem" style="width:0%"></div></div>
+        </div>
+        <div class="stat-card" id="cardNet">
+          <div class="stat-label">Network I/O</div>
+          <div class="stat-value" id="valNet">—</div>
+          <div class="stat-bar"><div class="stat-fill" id="barNet" style="width:0%"></div></div>
+        </div>
+        <div class="stat-card" id="cardSys">
+          <div class="stat-label">GPU / Sys</div>
+          <div class="stat-value" id="valSys">—</div>
+          <div class="stat-bar"><div class="stat-fill" id="barSys" style="width:0%"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Risk + Behavior ── -->
+    <div class="risk-row">
+      <div class="risk-card">
+        <div class="risk-label">// risk score</div>
+        <div class="gauge-wrap">
+          <svg viewBox="0 0 160 90" xmlns="http://www.w3.org/2000/svg">
+            <!-- background arc -->
+            <path d="M 15 80 A 65 65 0 0 1 145 80" fill="none" stroke="#1a2540" stroke-width="8" stroke-linecap="round"/>
+            <!-- colored arc -->
+            <path id="gaugeArc" d="M 15 80 A 65 65 0 0 1 145 80" fill="none" stroke="#0066ff" stroke-width="8" stroke-linecap="round"
+              stroke-dasharray="204" stroke-dashoffset="204"/>
+            <!-- tick marks -->
+            <g stroke="#1a2540" stroke-width="1">
+              <line x1="15" y1="80" x2="20" y2="80"/>
+              <line x1="145" y1="80" x2="140" y2="80"/>
+              <line x1="80" y1="15" x2="80" y2="20"/>
+              <line x1="32" y1="29" x2="35.5" y2="33"/>
+              <line x1="128" y1="29" x2="124.5" y2="33"/>
+            </g>
+          </svg>
+          <div class="gauge-score" id="gaugeScore">0</div>
+        </div>
+        <div class="risk-level-badge" id="riskBadge">LOW</div>
+      </div>
+
+      <div class="behavior-card">
+        <div class="section-title">// behavior analysis</div>
+        <div class="behavior-line">
+          <div class="behavior-tag" id="behaviorTag">—</div>
+          <div class="model-chip" id="modelChip">MODEL: —</div>
+        </div>
+        <div class="confidence-bar-wrap">
+          <div class="confidence-label">CONFIDENCE</div>
+          <div class="confidence-bar">
+            <div class="confidence-fill" id="confBar" style="width:0%"></div>
+          </div>
+        </div>
+        <div class="raw-scores">
+          <div class="raw-score-item">
+            <div class="raw-score-label">Anomaly Score</div>
+            <div class="raw-score-val" id="rScoreAnomaly">—</div>
+          </div>
+          <div class="raw-score-item">
+            <div class="raw-score-label">Fusion Score</div>
+            <div class="raw-score-val" id="rScoreFusion">—</div>
+          </div>
+          <div class="raw-score-item">
+            <div class="raw-score-label">Risk Score</div>
+            <div class="raw-score-val" id="rScoreRisk">—</div>
+          </div>
+          <div class="raw-score-item">
+            <div class="raw-score-label">Confidence</div>
+            <div class="raw-score-val" id="rScoreConf">—</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Charts ── -->
+    <div class="chart-row">
+      <div class="chart-card">
+        <div class="section-hd">
+          <span class="section-title">// cpu / memory trend</span>
+        </div>
+        <canvas id="chartMetrics" height="130"></canvas>
+      </div>
+      <div class="chart-card">
+        <div class="section-hd">
+          <span class="section-title">// risk score history</span>
+        </div>
+        <canvas id="chartRisk" height="130"></canvas>
+      </div>
+    </div>
+
+    <!-- ── Temporal + Context ── -->
+    <div class="detail-row">
+      <div class="detail-card">
+        <div class="section-title">// temporal analysis</div>
+        <div class="detail-grid">
+          <div class="detail-item">
+            <div class="detail-key">CPU Trend</div>
+            <div class="detail-val accent" id="tCpuTrend">—</div>
+          </div>
+          <div class="detail-item">
+            <div class="detail-key">CPU Stability</div>
+            <div class="detail-val" id="tStability">—</div>
+          </div>
+          <div class="detail-item">
+            <div class="detail-key">Persistence</div>
+            <div class="detail-val" id="tPersistence">—</div>
+          </div>
+          <div class="detail-item">
+            <div class="detail-key">High Load Ratio</div>
+            <div class="detail-val" id="tHighLoad">—</div>
+          </div>
+        </div>
+      </div>
+      <div class="detail-card">
+        <div class="section-title">// context signals</div>
+        <div class="detail-grid">
+          <div class="detail-item">
+            <div class="detail-key">User Active</div>
+            <div class="detail-val" id="cUserActive">—</div>
+          </div>
+          <div class="detail-item">
+            <div class="detail-key">Process Type</div>
+            <div class="detail-val accent" id="cProcessType">—</div>
+          </div>
+          <div class="detail-item">
+            <div class="detail-key">Time of Day</div>
+            <div class="detail-val" id="cTimeOfDay">—</div>
+          </div>
+          <div class="detail-item">
+            <div class="detail-key">Spike Detected</div>
+            <div class="detail-val" id="cSpiked">—</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Event Log ── -->
+    <div class="log-card">
+      <div class="section-hd">
+        <span class="section-title">// event log</span>
+        <button class="btn" onclick="clearLog()">Clear</button>
+      </div>
+      <div class="log-body" id="logBody"></div>
+    </div>
+
+  </main>
+
+  <!-- STATUS BAR -->
+  <div class="statusbar" style="grid-column:1/-1">
+    <div class="status-item">WS <strong id="sbWs">—</strong></div>
+    <div class="status-item">FRAMES/MIN <strong id="sbFpm">—</strong></div>
+    <div class="status-item">LAST UPDATE <strong id="sbLast">—</strong></div>
+    <div class="status-item">BEHAVIOR <strong id="sbBehavior">—</strong></div>
+    <div class="status-item">LEVEL <strong id="sbLevel">—</strong></div>
+  </div>
+
+</div><!-- /shell -->
+
+<script>
+// ── Config ──────────────────────────────────────────────────────────
+const WS_URL   = 'ws://localhost:8000/ws/stream';
+const API_BASE = 'http://localhost:8000/api/v1';
+const MAX_HIST = 60;
+
+// ── State ───────────────────────────────────────────────────────────
+let ws = null;
+let frameCount  = 0;
+let fpmCount    = 0;
+let fpmInterval = null;
+let cpuHist     = [], memHist = [], riskHist = [], labels = [];
+let chartMetrics = null, chartRisk = null;
+let reconnectDelay = 2000;
+
+// ── Clock ───────────────────────────────────────────────────────────
+function tickClock() {
+  document.getElementById('clock').textContent =
+    new Date().toLocaleTimeString('en-GB', {hour12:false});
+}
+setInterval(tickClock, 1000);
+tickClock();
+
+// ── WebSocket ────────────────────────────────────────────────────────
+function connect() {
+  setConnState('connecting');
+  ws = new WebSocket(WS_URL);
+
+  ws.onopen = () => {
+    setConnState('live');
+    reconnectDelay = 2000;
+    log('WebSocket connected to ' + WS_URL, 'info');
+  };
+
+  ws.onmessage = (e) => {
+    try {
+      const d = JSON.parse(e.data);
+      frameCount++;
+      fpmCount++;
+      document.getElementById('frameCount').textContent = frameCount;
+      updateDashboard(d);
+    } catch(err) { console.warn('Parse error', err); }
+  };
+
+  ws.onerror = () => {
+    setConnState('error');
+    log('WebSocket error — will reconnect', 'warn');
+  };
+
+  ws.onclose = () => {
+    setConnState('disconnected');
+    log(`Reconnecting in ${reconnectDelay/1000}s…`, 'warn');
+    setTimeout(connect, reconnectDelay);
+    reconnectDelay = Math.min(reconnectDelay * 1.5, 15000);
+  };
+}
+
+function setConnState(state) {
+  const dot = document.getElementById('connDot');
+  const label = document.getElementById('connStatus');
+  dot.className = 'conn-dot';
+  const MAP = {
+    live: ['live','LIVE'],
+    error: ['error','ERROR'],
+    connecting: ['','CONNECTING'],
+    disconnected: ['','OFFLINE'],
+  };
+  const [cls, txt] = MAP[state] || ['','—'];
+  if(cls) dot.classList.add(cls);
+  label.textContent = txt;
+}
+
+// ── FPM counter ──────────────────────────────────────────────────────
+fpmInterval = setInterval(() => {
+  document.getElementById('sbFpm').textContent = fpmCount;
+  fpmCount = 0;
+}, 60000);
+
+// ── Main dashboard updater ───────────────────────────────────────────
+function updateDashboard(d) {
+  // Collecting state
+  const collecting = d.status === 'collecting_data';
+
+  // ── Stat cards ──
+  setMetric('Cpu', d.cpu, 0, 100, '%');
+  setMetric('Mem', d.mem, 0, 100, '%');
+  setMetric('Net', d.net, 0, 25, ' MB/s');
+  setMetric('Sys', d.sys, 0, 100, '%');
+
+  if(d.spiked) {
+    ['Cpu','Mem'].forEach(n => {
+      const el = document.getElementById('card'+n);
+      el.classList.add('spike');
+      setTimeout(()=>el.classList.remove('spike'), 400);
+    });
+  }
+
+  if(!collecting) {
+    // ── Gauge ──
+    const score = d.score || 0;
+    const arcEl = document.getElementById('gaugeArc');
+    const total = 204;
+    const offset = total - (score / 100) * total;
+    const lvl = d.level || 'low';
+    const color = lvl === 'high' ? '#ff3b5c' : lvl === 'medium' ? '#ffb800' : '#00e5ff';
+    arcEl.style.strokeDashoffset = offset;
+    arcEl.style.stroke = color;
+    arcEl.style.transition = 'stroke-dashoffset 0.8s cubic-bezier(.4,0,.2,1), stroke 0.4s';
+
+    const scoreEl = document.getElementById('gaugeScore');
+    scoreEl.textContent = score;
+    scoreEl.className = 'gauge-score' + (lvl==='high' ? ' danger' : lvl==='medium' ? ' warn' : '');
+
+    const badge = document.getElementById('riskBadge');
+    badge.textContent = lvl.toUpperCase();
+    badge.className = 'risk-level-badge' + (lvl==='medium' ? ' medium' : lvl==='high' ? ' high' : '');
+
+    // ── Behavior ──
+    document.getElementById('behaviorTag').textContent = (d.behavior||'—').replace(/_/g,' ').toUpperCase();
+    document.getElementById('modelChip').textContent = 'MODEL: ' + (d.model_used||'—').toUpperCase();
+    const confPct = Math.round((d.confidence||0)*100);
+    document.getElementById('confBar').style.width = confPct + '%';
+
+    // ── Raw scores ──
+    const rs = d.raw_scores || {};
+    document.getElementById('rScoreAnomaly').textContent = rs.anomaly_score != null ? rs.anomaly_score.toFixed(3) : '—';
+    document.getElementById('rScoreFusion').textContent  = rs.fusion_score  != null ? rs.fusion_score            : '—';
+    document.getElementById('rScoreRisk').textContent    = rs.risk_score    != null ? rs.risk_score              : '—';
+    document.getElementById('rScoreConf').textContent    = d.confidence     != null ? (d.confidence*100).toFixed(1)+'%' : '—';
+
+    // ── Temporal ──
+    const t = d.temporal || {};
+    document.getElementById('tCpuTrend').textContent   = t.cpu_trend    != null ? t.cpu_trend.toFixed(3) : '—';
+    document.getElementById('tStability').textContent  = t.cpu_stability!= null ? t.cpu_stability.toFixed(2) : '—';
+    document.getElementById('tPersistence').textContent= t.cpu_persistence!=null ? t.cpu_persistence.toFixed(1)+'%' : '—';
+    const hlr = t.high_load_ratio;
+    const hlrEl = document.getElementById('tHighLoad');
+    hlrEl.textContent = hlr != null ? (hlr*100).toFixed(0)+'%' : '—';
+    hlrEl.className = 'detail-val' + (hlr > 0.6 ? ' danger' : hlr > 0.3 ? ' warn' : '');
+
+    // ── Context ──
+    const ctx = d.context || {};
+    const uaEl = document.getElementById('cUserActive');
+    uaEl.textContent = ctx.user_active != null ? (ctx.user_active ? 'YES' : 'NO') : '—';
+    uaEl.className = 'detail-val' + (ctx.user_active ? ' accent' : '');
+    document.getElementById('cProcessType').textContent = ctx.process_type ? ctx.process_type.replace(/_/g,' ').toUpperCase() : '—';
+    document.getElementById('cTimeOfDay').textContent   = ctx.time_of_day  ? ctx.time_of_day.toUpperCase() : '—';
+    const spkEl = document.getElementById('cSpiked');
+    spkEl.textContent = d.spiked != null ? (d.spiked ? 'YES' : 'NO') : '—';
+    spkEl.className = 'detail-val' + (d.spiked ? ' danger' : '');
+
+    // ── Status bar ──
+    document.getElementById('sbBehavior').textContent = (d.behavior||'—').replace(/_/g,' ');
+    document.getElementById('sbLevel').textContent    = lvl.toUpperCase();
+
+    // ── Log events ──
+    if(d.spiked) log(`Spike detected — CPU: ${d.cpu}% MEM: ${d.mem}%`, 'alert');
+    if(lvl==='high') log(`HIGH RISK detected — score: ${score}`, 'alert');
+    else if(d.behavior === 'possible_cryptomining') log('Cryptomining pattern flagged', 'alert');
+    else if(d.behavior === 'suspicious_behavior')   log('Suspicious anomaly detected', 'warn');
+  }
+
+  // ── Charts ──
+  const ts = new Date().toLocaleTimeString('en-GB',{hour12:false,second:'2-digit'});
+  labels.push(ts);
+  cpuHist.push(d.cpu || 0);
+  memHist.push(d.mem || 0);
+  riskHist.push(collecting ? null : (d.score || 0));
+  if(labels.length > MAX_HIST) { labels.shift(); cpuHist.shift(); memHist.shift(); riskHist.shift(); }
+  chartMetrics.data.labels = labels;
+  chartMetrics.data.datasets[0].data = cpuHist;
+  chartMetrics.data.datasets[1].data = memHist;
+  chartMetrics.update('none');
+  chartRisk.data.labels = labels;
+  chartRisk.data.datasets[0].data = riskHist;
+  chartRisk.update('none');
+
+  // ── Sidebar stats ──
+  document.getElementById('sampleCount').textContent = d.training_samples != null ? d.training_samples : '—';
+  document.getElementById('modelStatus').textContent = collecting ? 'TRAINING' : 'ACTIVE';
+  document.getElementById('sbLast').textContent = ts;
+  document.getElementById('sbWs').textContent = 'CONNECTED';
+}
+
+function setMetric(name, val, min, max, unit) {
+  const el = document.getElementById('val'+name);
+  const bar = document.getElementById('bar'+name);
+  if(val == null) return;
+  const pct = Math.min(100, Math.max(0, ((val - min) / (max - min)) * 100));
+  const cls = pct > 85 ? 'danger' : pct > 65 ? 'warn' : '';
+  el.textContent = val.toFixed(1) + unit;
+  el.className = 'stat-value' + (cls ? ' '+cls : '');
+  bar.style.width = pct + '%';
+  bar.className = 'stat-fill' + (cls ? ' '+cls : '');
+}
+
+// ── Charts setup ─────────────────────────────────────────────────────
+function initCharts() {
+  // Inline Chart.js via CDN fallback
+  const s = document.createElement('script');
+  s.src = 'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js';
+  s.onload = buildCharts;
+  document.head.appendChild(s);
+}
+
+function buildCharts() {
+  const FONT = "'Share Tech Mono', monospace";
+  Chart.defaults.font.family = FONT;
+  Chart.defaults.font.size = 10;
+  Chart.defaults.color = '#4a6080';
+
+  const gridColor  = 'rgba(26,37,64,0.8)';
+  const tickColor  = '#4a6080';
+
+  // Metrics chart
+  chartMetrics = new Chart(document.getElementById('chartMetrics'), {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        {
+          label: 'CPU %', data: [],
+          borderColor: '#00e5ff', borderWidth: 1.5,
+          pointRadius: 0, tension: 0.3, fill: false,
+        },
+        {
+          label: 'MEM %', data: [],
+          borderColor: '#0066ff', borderWidth: 1.5,
+          pointRadius: 0, tension: 0.3, fill: false,
+        },
+      ]
+    },
+    options: {
+      animation: false, responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { labels: { boxWidth: 8, padding: 12 } } },
+      scales: {
+        x: { grid: { color: gridColor }, ticks: { color: tickColor, maxTicksLimit: 8 } },
+        y: { min: 0, max: 100, grid: { color: gridColor }, ticks: { color: tickColor } },
+      }
+    }
+  });
+
+  // Risk chart
+  chartRisk = new Chart(document.getElementById('chartRisk'), {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [{
+        label: 'Risk Score', data: [],
+        borderColor: '#ff3b5c', borderWidth: 1.5,
+        backgroundColor: 'rgba(255,59,92,0.08)',
+        pointRadius: 0, tension: 0.3, fill: true,
+        spanGaps: true,
+      }]
+    },
+    options: {
+      animation: false, responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { labels: { boxWidth: 8, padding: 12 } } },
+      scales: {
+        x: { grid: { color: gridColor }, ticks: { color: tickColor, maxTicksLimit: 8 } },
+        y: { min: 0, max: 100, grid: { color: gridColor }, ticks: { color: tickColor } },
+      }
+    }
+  });
+}
+
+// ── Event Log ────────────────────────────────────────────────────────
+const logBody = document.getElementById('logBody');
+let lastBehavior = null;
+
+function log(msg, level='info') {
+  const t = new Date().toLocaleTimeString('en-GB', {hour12:false});
+  const entry = document.createElement('div');
+  entry.className = 'log-entry';
+  entry.innerHTML =
+    `<span class="log-time">${t}</span>` +
+    `<span class="log-level ${level}">${level.toUpperCase()}</span>` +
+    `<span class="log-msg">${msg}</span>`;
+  logBody.insertBefore(entry, logBody.firstChild);
+  // Trim
+  while(logBody.children.length > 100) logBody.removeChild(logBody.lastChild);
+}
+
+function clearLog() {
+  logBody.innerHTML = '';
+}
+
+// ── Train button ──────────────────────────────────────────────────────
+async function triggerTrain() {
+  const btn = document.getElementById('trainBtn');
+  btn.disabled = true;
+  btn.textContent = 'Training…';
+  log('Manual training triggered…', 'info');
+
+  try {
+    const res = await fetch(API_BASE + '/train', { method: 'POST' });
+    const data = await res.json();
+    if(res.ok) {
+      log(`Training complete — ${data.duration_seconds}s | models: ${data.models_trained.join(', ')}`, 'normal');
+      if(data.eval_summary?.anomaly_model) {
+        const m = data.eval_summary.anomaly_model;
+        log(`Eval → Acc: ${m.accuracy} | F1: ${m.f1} | ROC-AUC: ${m.roc_auc}`, 'info');
+      }
+    } else {
+      log(`Training failed: ${data.detail || 'unknown error'}`, 'warn');
+    }
+  } catch(err) {
+    log(`Training request failed: ${err.message}`, 'warn');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Train Model';
+  }
+}
+
+// ── Boot ─────────────────────────────────────────────────────────────
+initCharts();
+connect();
+log('BehaviorShield dashboard initialized', 'info');
+</script>
+</body>
+</html>
